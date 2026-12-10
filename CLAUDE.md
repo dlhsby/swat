@@ -158,11 +158,13 @@ From inner `revamp/`:
   `dlhsby/*` git or `gh` work: `gh auth switch --user wahyutrip`. The `wahyutrip-gdp` account cannot
   push to org repos.
 - CI/CD (Node 24, actions v6, `pnpm/action-setup` v9 at repo root): `quality.yml` (reusable suite) ·
-  `pr-gate.yml` (required `gate` check on PRs to main/staging) · `deploy-staging.yml` (push to
-  `staging`/dispatch → AWS deploy, one approval). **Flow: PR branch → `main` → `staging`** (pushing
+  `pr-gate.yml` (required `gate` check on PRs to main/staging) · `deploy-staging.yml` (**disabled**
+  since the 2026-12 decommission: dispatch-only, jobs gated on Variable `STAGING_ENABLED`). **Flow: PR branch → `main` → `staging`** (pushing
   to `main` never deploys). On-prem prod stays platform-agnostic.
 - **Deployment**: canonical spec [`specs/15-deployment.md`](specs/15-deployment.md); operational
-  runbook `revamp/infra/aws/README.md`. Staging = AWS in **SWAT's own account `732343865225`**
+  runbook `revamp/infra/aws/README.md`. **AWS staging is DECOMMISSIONED (2026-12)**: everything was
+  deleted by `infra/aws/teardown-staging.sh` and account `732343865225` closed; the description below
+  is the design to re-provision from (new account → edit `staging.config.sh`). Staging was AWS in **SWAT's own account `732343865225`**
   (`ap-southeast-3`): EC2 `swat-staging` + RDS `swat-staging`/db `swat_staging` (both pinned to AZ
   `ap-southeast-3a` — cross-AZ transfer is billed), ECR ×3, S3 `swat-*-staging-id` + instance role,
   **SWAT's own Caddy**, OIDC→SSM. Prod = `infra/docker-compose.prod.yml`. Three staging subdomains

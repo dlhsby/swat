@@ -8,6 +8,11 @@ beside the code at [`../revamp/infra/aws/README.md`](../revamp/infra/aws/README.
 The deployment pattern originated on a box shared with a sibling project; SWAT has run in its own
 AWS account since 2026-09 and no longer shares any resource with it.
 
+> **Status (2026-12): AWS staging is decommissioned.** All resources were deleted with
+> `revamp/infra/aws/teardown-staging.sh` and account `732343865225` was closed; the
+> `deploy-staging.yml` workflow is disabled. The AWS sections below describe the design to
+> re-provision from, not a running environment.
+
 ## Environments
 
 | | Staging | Production |
