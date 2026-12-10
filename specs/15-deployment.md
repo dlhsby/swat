@@ -8,10 +8,10 @@ beside the code at [`../revamp/infra/aws/README.md`](../revamp/infra/aws/README.
 The deployment pattern originated on a box shared with a sibling project; SWAT has run in its own
 AWS account since 2026-09 and no longer shares any resource with it.
 
-> **Status (2026-12): AWS staging is decommissioned.** All resources were deleted with
-> `revamp/infra/aws/teardown-staging.sh` and account `732343865225` was closed; the
-> `deploy-staging.yml` workflow is disabled. The AWS sections below describe the design to
-> re-provision from, not a running environment.
+> **Status (2026-12): AWS staging is decommissioned — there is no staging environment.** See
+> [_Decommission (2026-12)_](#decommission-2026-12) for the current state, the optional cleanup
+> and how to rebuild. The AWS sections below describe the design to re-provision from, not a
+> running environment.
 
 ## Environments
 
@@ -247,3 +247,62 @@ Expect roughly 25–30 minutes end to end, most of it the local ETL.
   is free and is used), Multi-AZ, Performance Insights, Enhanced Monitoring, Route 53 hosted zone.
   ECR keeps only the newest 5 images per repo and the deploy prunes all but the newest pre-deploy
   RDS snapshot — both were unbounded before and would have left the free tier on their own.
+
+## Decommission (2026-12)
+
+Staging was shut down on 2026-12-10 to stop AWS billing. No data was kept — staging is always
+rebuildable from the committed legacy dump.
+
+### Current state
+
+| Item | State |
+| --- | --- |
+| AWS resources (`ap-southeast-3`) | **All deleted** by `revamp/infra/aws/teardown-staging.sh --confirm-teardown` (PR #101): schedules, alarms, RDS + every snapshot, EC2 + Elastic IP, VPC endpoint, security groups, both S3 buckets, ECR ×3, SSM `/swat/staging/*`, IAM roles + GitHub OIDC provider, SNS topic, budget. All-region sweep found nothing left. |
+| AWS account `732343865225` | **Closed** by root. Final invoice (December usage up to the teardown) arrives early January; Billing stays reachable as root for the 90-day post-closure period, after which the account is gone and its S3 bucket names are released. |
+| DNS `swat.`, `api.swat.`, `docs.swat.`, `adminer.swat.wahyutrip.com` | **Removed.** They pointed at the released Elastic IP — leaving them would allow a subdomain takeover by whoever is next assigned that IP. Never point DNS at an address SWAT no longer holds. |
+| `deploy-staging.yml` | **Disabled**: no `push: staging` trigger; every job gated on Variable `STAGING_ENABLED == 'true'` (unset). |
+| GitHub repo Variables (`AWS_REGION`, `AWS_ROLE_ARN`, `EC2_INSTANCE_ID`, `ECR_BACKEND`, `ECR_DOCS`, `ECR_REGISTRY`, `ECR_WEB`, `RDS_INSTANCE_ID`) | **Kept**, inert — non-secret, and the role/OIDC they reference no longer exist. All are account-scoped, so a rebuild must overwrite them. |
+| GitHub Environment `staging` (web dotenvx key secret) + `staging` branch | **Kept** for a rebuild. |
+| `infra/env/{backend,web}/.env.staging` (encrypted) | **Kept.** Backend `DATABASE_URL` points at the deleted RDS — reset on rebuild. |
+| `infra/aws/*` provisioners | **Kept** — the rebuild path. |
+| Local AWS CLI profiles `dlhsby-swat-staging-cli` / `dlhsby-swat-staging` | Dead keys; remove from `~/.aws/{credentials,config}` (command below). |
+
+Remove the dead profiles (backs up first, then shreds the backups since they hold key material):
+
+```bash
+for f in ~/.aws/credentials ~/.aws/config; do
+  [ -f "$f" ] || continue
+  cp "$f" "$f.bak" &&
+  awk '/^\[/{skip = ($0 ~ /^\[(profile )?dlhsby-swat-staging(-cli)?\]$/)} !skip' "$f.bak" > "$f"
+done
+aws configure list-profiles | grep swat || echo "swat profiles removed"
+shred -u ~/.aws/credentials.bak ~/.aws/config.bak 2>/dev/null || rm -f ~/.aws/*.bak
+```
+
+### Optional cleanup
+
+Nothing below costs money or grants access; delete only if staging will not come back:
+
+```bash
+gh auth switch --user wahyutrip
+for v in AWS_REGION AWS_ROLE_ARN EC2_INSTANCE_ID ECR_BACKEND ECR_DOCS ECR_REGISTRY ECR_WEB RDS_INSTANCE_ID; do
+  gh variable delete "$v" --repo dlhsby/swat
+done
+gh api -X DELETE repos/dlhsby/swat/environments/staging   # also drops its secrets
+git push origin --delete staging                          # only if no rebuild is planned
+```
+
+### Rebuilding staging later
+
+1. New AWS account → edit **only** `revamp/infra/aws/staging.config.sh` (`ACCOUNT_ID`, profile,
+   bucket names if the old ones are still held during the 90-day window).
+2. `bootstrap-cli-user.sh` (root, once) → `provision-staging.sh` → `bootstrap-db.sh` →
+   `provision-schedule.sh` (see [`../revamp/infra/aws/README.md`](../revamp/infra/aws/README.md)).
+3. Re-encrypt the account-scoped values into `infra/env/backend/.env.staging` (`DATABASE_URL`,
+   bucket names) and push `BE_DOTENV_PRIVATE_KEY` to SSM.
+4. Recreate the DNS A records for the four subdomains → the new Elastic IP (before the first
+   deploy — Caddy needs them for Let's Encrypt).
+5. Update the repo Variables above to the new account's values (or recreate them and the
+   `staging` Environment if they were deleted).
+6. Re-enable deploys: restore `push: branches: [staging]` in `deploy-staging.yml` and set Variable
+   `STAGING_ENABLED=true`; deploy, then reseed (`infra/reseed-via-ssm.sh --since-year=2026`).
