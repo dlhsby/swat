@@ -1,26 +1,32 @@
 # SWAT staging on AWS
 
+> **Status: DECOMMISSIONED (2026-12).** Every staging resource was deleted with
+> [`teardown-staging.sh`](teardown-staging.sh) and account `732343865225` was closed.
+> `deploy-staging.yml` no longer triggers on `staging` and its jobs are gated on the
+> `STAGING_ENABLED` repo Variable. The provisioners below are kept so staging can be
+> rebuilt (in a new account: edit `staging.config.sh` first). See _Teardown_ at the end.
+
 Staging runs in **SWAT's own AWS account** (`732343865225`, `ap-southeast-3`);
 **on-prem production stays platform-agnostic** via the unchanged
 `infra/docker-compose.prod.yml`.
 
-> **History.** Until 2026-09 SWAT was a *co-tenant* on a shared `dlhsby` EC2 box in
+> **History.** Until 2026-09 SWAT was a _co-tenant_ on a shared `dlhsby` EC2 box in
 > account `659828096624` — sharing that box's Caddy and RDS instance with a sibling
 > project. That account was closed and is deleted on 2026-11-21. SWAT now owns every
 > resource it uses, so the Caddy drop-in merge, the shared RDS and the cross-project
 > `/sekar/staging/*` SSM parameters are all gone. Nothing was migrated out of the old
 > account: staging is rebuilt from the committed legacy dump (see _First-run data_).
 
-| Concern        | Staging (AWS)                                                              |
-| -------------- | -------------------------------------------------------------------------- |
-| Compute        | EC2 `swat-staging` (t3.small, Amazon Linux 2023, Elastic IP), SSM-only access |
-| TLS edge       | **SWAT's own Caddy** (`caddy` service in `compose.staging.yml`)              |
-| Database       | RDS `swat-staging` (PG 15, db.t4g.micro, 20 GB), database `swat_staging`, SSL |
+| Concern        | Staging (AWS)                                                                  |
+| -------------- | ------------------------------------------------------------------------------ |
+| Compute        | EC2 `swat-staging` (t3.small, Amazon Linux 2023, Elastic IP), SSM-only access  |
+| TLS edge       | **SWAT's own Caddy** (`caddy` service in `compose.staging.yml`)                |
+| Database       | RDS `swat-staging` (PG 15, db.t4g.micro, 20 GB), database `swat_staging`, SSL  |
 | Object storage | S3 `swat-photos-staging-id` + `swat-reports-staging-id`, via the instance role |
-| Registry       | ECR `swat-backend`, `swat-web`, `swat-docs`                                 |
-| Secrets        | dotenvx-encrypted env in the repo + the private key in SSM / a GitHub secret |
-| Deploy         | GitHub OIDC → ECR → SSM Run Command (no SSH)                                |
-| Uptime         | **09:00–16:00 WIB, Mon–Fri**, stopped otherwise (`provision-schedule.sh`)   |
+| Registry       | ECR `swat-backend`, `swat-web`, `swat-docs`                                    |
+| Secrets        | dotenvx-encrypted env in the repo + the private key in SSM / a GitHub secret   |
+| Deploy         | GitHub OIDC → ECR → SSM Run Command (no SSH)                                   |
+| Uptime         | **09:00–16:00 WIB, Mon–Fri**, stopped otherwise (`provision-schedule.sh`)      |
 
 Domains: web `https://swat.wahyutrip.com`, API `https://api.swat.wahyutrip.com`,
 docs `https://docs.swat.wahyutrip.com`, database console
@@ -50,14 +56,14 @@ it alone.
 `provision-staging.sh` prints the remaining manual steps (DNS, env re-encryption, the
 SSM key, the GitHub Variables). The pieces:
 
-| Script | Creates |
-| --- | --- |
-| `bootstrap-cli-user.sh` | (root, once) the opt-in region, the `dlhsby-swat-staging-cli` IAM user + access key + local profile |
-| `provision-registry-iam.sh` | zero-spend budget + SNS topic, ECR ×3 (+ lifecycle), S3 ×2 (+ lifecycle, encryption, public-access block), the EC2 instance role/profile, the GitHub OIDC provider, the `swat-gha-deploy` role |
-| `provision-network-compute.sh` | security groups, S3 gateway endpoint, the EC2 instance (`user-data.sh`), the Elastic IP |
-| `provision-data.sh` | RDS parameter group, DB subnet group, the RDS instance, SSM parameters, CloudWatch alarms |
-| `bootstrap-db.sh` | the `swat` role, `swat_staging`, PostGIS, SRID 4326 — over SSM, as the master |
-| `user-data.sh` | box bootstrap: swap, Docker + compose plugin, log rotation, the nightly backup timer |
+| Script                         | Creates                                                                                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bootstrap-cli-user.sh`        | (root, once) the opt-in region, the `dlhsby-swat-staging-cli` IAM user + access key + local profile                                                                                            |
+| `provision-registry-iam.sh`    | zero-spend budget + SNS topic, ECR ×3 (+ lifecycle), S3 ×2 (+ lifecycle, encryption, public-access block), the EC2 instance role/profile, the GitHub OIDC provider, the `swat-gha-deploy` role |
+| `provision-network-compute.sh` | security groups, S3 gateway endpoint, the EC2 instance (`user-data.sh`), the Elastic IP                                                                                                        |
+| `provision-data.sh`            | RDS parameter group, DB subnet group, the RDS instance, SSM parameters, CloudWatch alarms                                                                                                      |
+| `bootstrap-db.sh`              | the `swat` role, `swat_staging`, PostGIS, SRID 4326 — over SSM, as the master                                                                                                                  |
+| `user-data.sh`                 | box bootstrap: swap, Docker + compose plugin, log rotation, the nightly backup timer                                                                                                           |
 
 ### Runtime env (dotenvx)
 
@@ -115,7 +121,7 @@ master data plus a windowed slice of real transactional history. Nothing comes f
 old AWS account.
 
 **Preferred: tunnel-free (`reseed-via-ssm.sh`).** RDS is `PubliclyAccessible=false` and
-an SSM *port-forward* tunnel is fragile (it dies on IPv6/NAT64 networks), while the box
+an SSM _port-forward_ tunnel is fragile (it dies on IPv6/NAT64 networks), while the box
 is too small to host the ETL's ephemeral MySQL. So the work splits: build the artifact
 locally where there is RAM, restore it on the box where the DB is local.
 
@@ -218,7 +224,7 @@ than half-loaded — destructive by design.
 - **Registry is never hardcoded** — `compose.staging.yml` interpolates `${ECR_REGISTRY}`.
   Pinning an account id there is what broke the sibling project's account migration
   (images pushed to the new account, pulled from the closed one: `no basic auth
-  credentials`).
+credentials`).
 - **Single AZ** — the EC2 and the RDS are both pinned to `ap-southeast-3a`. Cross-AZ
   traffic is billed in both directions and the backend queries the DB on every request.
 - **Split-domain cookies** — the backend sets the session cookie with
@@ -235,3 +241,23 @@ than half-loaded — destructive by design.
 - **Cost floor** — one public IPv4 (~$3.60/mo) is unavoidable; everything else is inside
   the free allowances. No NAT gateway, no interface VPC endpoints, no Multi-AZ, no
   Performance Insights, no Enhanced Monitoring, no Route 53 hosted zone.
+
+## Teardown
+
+```bash
+cd revamp/infra/aws
+./teardown-staging.sh --confirm-teardown
+```
+
+Deletes, in dependency order: the EventBridge schedules + `swat-scheduler` role, the RDS
+alarms, RDS `swat-staging` (**no final snapshot**, automated backups too) + its manual
+snapshots, subnet group and `swat-pg15`, the EC2 instance + Elastic IP + stray volumes, the
+S3 gateway endpoint and both security groups, both S3 buckets (all object versions), the
+three ECR repos, `/swat/staging/*` SSM parameters, the `swat-ec2` / `swat-gha-deploy` roles
+and the GitHub OIDC provider, then the SNS topic and the budget. It is idempotent (re-run
+after a partial failure) and ends with a leftover inventory that should print nothing.
+
+Not deleted: the `dlhsby-swat-staging-cli` user running it and the default VPC — both go
+with the account. Afterwards: remove the four DNS A records (`swat.`, `api.swat.`,
+`docs.swat.`, `adminer.swat.wahyutrip.com`) at the DNS provider, then close the account as
+root (Account → Close account). The last invoice covers usage up to the teardown.

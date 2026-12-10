@@ -37,9 +37,12 @@ name: Deploy staging (AWS)
 # baked into the image; the box decrypts it at runtime with DOTENV_PRIVATE_KEY_STAGING
 # fetched from SSM (/swat/staging/BE_DOTENV_PRIVATE_KEY).
 
+# DECOMMISSIONED 2026-12: the AWS staging stack was torn down (infra/aws/teardown-staging.sh)
+# and account 732343865225 closed. The `push: staging` trigger is removed and every job is
+# gated on the `STAGING_ENABLED` repo Variable, so nothing runs (or fails on missing AWS)
+# until staging is re-provisioned. To revive: run infra/aws/provision-staging.sh, restore
+# `push: branches: [staging]` below, and set the Variable STAGING_ENABLED=true.
 on:
-  push:
-    branches: [staging]
   workflow_dispatch:
 
 # Deny by default; each job opts into exactly what it needs.
@@ -59,6 +62,7 @@ jobs:
   # pr-gate.yml; this re-runs it on the merge commit before any image is built.
   # Grant contents:read here (top-level is {}) so the reusable workflow can check out.
   quality:
+    if: vars.STAGING_ENABLED == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/quality.yml
